@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,7 @@ export function MakeupWorkspace({
   scheduledMakeups: ScheduledMakeupItem[];
 }) {
   const router = useRouter();
+  const step2Ref = useRef<HTMLElement>(null);
 
   const initialMissed =
     pastClasses.find((c) => !c.alreadyMadeUp) ?? pastClasses[0] ?? null;
@@ -138,6 +139,14 @@ export function MakeupWorkspace({
       cancelled = true;
     };
   }, [resolvedMissedId, targetDate, selectedMissed?.alreadyMadeUp]);
+
+  function selectForMakeup(sessionId: string) {
+    setSelectedMissedId(sessionId);
+    setFeedback(null);
+    void loadFreeSlots(sessionId, targetDate);
+    step2Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    step2Ref.current?.focus({ preventScroll: true });
+  }
 
   const activeSlotOption =
     slotOptions.find((s) => s.timeSlotId === selectedSlotId) ?? null;
@@ -367,7 +376,7 @@ export function MakeupWorkspace({
                         Scheduled on {item.makeupInfo}
                       </p>
                     ) : (
-                      <div className="mt-3 flex flex-wrap gap-2">
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
                         {!missed && (
                           <Button
                             type="button"
@@ -382,13 +391,18 @@ export function MakeupWorkspace({
                         )}
                         <Button
                           type="button"
-                          variant={selected ? "primary" : "secondary"}
+                          variant={selected ? "secondary" : "primary"}
                           disabled={pendingAction !== null}
-                          onClick={() => setSelectedMissedId(item.id)}
+                          onClick={() => selectForMakeup(item.id)}
                         >
                           <CalendarPlus size={14} aria-hidden="true" />
-                          {selected ? "Selected for Make-up" : "Schedule Make-up →"}
+                          {selected ? "Jump to Schedule Form ↓" : "Schedule Make-up →"}
                         </Button>
+                        {selected && (
+                          <span className="inline-flex items-center rounded-full bg-lime px-2.5 py-0.5 text-[11px] font-semibold text-charcoal">
+                            Active in Step 2 ({loadingSlots ? "loading..." : `${slotOptions.filter((s) => s.mutuallyFree).length} free slots`})
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -399,7 +413,12 @@ export function MakeupWorkspace({
         </section>
 
         {/* Right: Schedule Future Make-up Class */}
-        <section className="schedule-panel" aria-labelledby="schedule-future-heading">
+        <section
+          ref={step2Ref}
+          tabIndex={-1}
+          className="schedule-panel focus:outline-none focus:ring-2 focus:ring-primary/40 lg:sticky lg:top-6 lg:self-start"
+          aria-labelledby="schedule-future-heading"
+        >
           <p className="eyebrow">STEP 2 · PICK FUTURE DATE, FREE SLOT &amp; ROOM</p>
           <h2 id="schedule-future-heading" className="text-lg font-semibold">
             Schedule Future Make-up Class

@@ -313,6 +313,7 @@ export async function getMakeupWorkspaceData(
       .map((s) => `${formatUtcDateOnly(s.date)}:${s.sectionId}:${s.timeSlotId}`)
   );
 
+  const seenKeys = new Set<string>();
   const pastClasses: PastClassItem[] = [];
   for (const s of sessions) {
     const dateStr = formatUtcDateOnly(s.date);
@@ -328,14 +329,20 @@ export async function getMakeupWorkspaceData(
       continue;
     }
 
+    const slotKey = `${dateStr}:${s.sectionId}:${s.timeSlotId}`;
     // Ignore historical timetable-swap cancelled placeholders that were replaced in that exact slot
     if (
       s.status === SessionStatus.CANCELLED &&
       !explicitlyMissedIds.has(s.id) &&
-      activeSlotKeys.has(`${dateStr}:${s.sectionId}:${s.timeSlotId}`)
+      activeSlotKeys.has(slotKey)
     ) {
       continue;
     }
+    // Deduplicate repeated cancelled placeholders on the same (date, section, slot) unless explicitly marked missed
+    if (!explicitlyMissedIds.has(s.id) && seenKeys.has(slotKey)) {
+      continue;
+    }
+    seenKeys.add(slotKey);
 
     const makeupInfo = makeupForSourceMap.get(s.id) ?? null;
     pastClasses.push({
