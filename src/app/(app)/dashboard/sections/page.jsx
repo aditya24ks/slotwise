@@ -51,8 +51,8 @@ export default async function SectionsDirectoryPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-text-secondary">
-                  Avg CGPA: <strong>{sec.avgCgpa?.toFixed(2) ?? "—"}</strong> · Block{" "}
-                  {sec.homeBuildingCode ?? "CSE"}
+                  Avg CGPA: <strong>{sec.avgCgpa?.toFixed(2) || "—"}</strong> · Block{" "}
+                  {sec.homeBuildingCode || "CSE"}
                 </p>
               </Link>
             ))}
@@ -81,10 +81,10 @@ export default async function SectionsDirectoryPage() {
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between text-xs text-text-secondary">
-                <span>Avg CGPA: {sec.avgCgpa?.toFixed(2) ?? "—"}</span>
+                <span>Avg CGPA: {sec.avgCgpa?.toFixed(2) || "—"}</span>
                 <span className="inline-flex items-center gap-1">
                   <Building2 size={12} aria-hidden="true" />
-                  Block {sec.homeBuildingCode ?? "—"}
+                  Block {sec.homeBuildingCode || "—"}
                 </span>
               </div>
             </Link>

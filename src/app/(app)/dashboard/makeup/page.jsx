@@ -3,11 +3,7 @@ import { CAMPUS_STAFF_ROLES } from "@/server/auth/campus-scope";
 import { getMakeupWorkspaceData } from "@/server/services/makeup-scheduler";
 import { MakeupWorkspace } from "@/features/scheduler/makeup-workspace";
 
-export default async function FacultyMakeupPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ facultyId?: string | string[] }>;
-}) {
+export default async function FacultyMakeupPage({ searchParams }) {
   const actor = await requirePageSession();
   if (!CAMPUS_STAFF_ROLES.includes(actor.role)) {
     return (
@@ -51,4 +47,3 @@ export default async function FacultyMakeupPage({
     </main>
   );
 }
-

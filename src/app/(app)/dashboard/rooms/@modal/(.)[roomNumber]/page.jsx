@@ -5,20 +5,13 @@ import {
   getRoomDetail,
   getRoomFinderMetadata,
 } from "@/server/services/rooms";
-import { RoomAllocationForm } from "@/features/rooms/room-allocation-form";
-import { RoomModalDialog } from "@/features/rooms/room-modal-dialog";
+import { RoomAllocationForm, RoomModalDialog } from "@/features/rooms/room-detail-modal";
 
-function firstStr(val: string | string[] | undefined): string | undefined {
+function firstStr(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
-export default async function InterceptedRoomModalPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ roomNumber: string }>;
-  searchParams: Promise<{ date?: string | string[]; slot?: string | string[] }>;
-}) {
+export default async function InterceptedRoomModalPage({ params, searchParams }) {
   const actor = await requirePageSession();
   const { roomNumber } = await params;
   const rawSearch = await searchParams;

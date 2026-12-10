@@ -4,26 +4,13 @@ import {
   getRoomAvailabilitySnapshot,
   getRoomFinderMetadata,
 } from "@/server/services/rooms";
-import { FinderProvider } from "@/features/rooms/finder-context";
-import { RoomFinderWorkspace } from "@/features/rooms/room-finder-workspace";
-import type { RoomKind } from "@/generated/prisma/enums";
+import { FinderProvider, RoomFinderWorkspace } from "@/features/rooms/room-finder";
 
-function firstStr(val: string | string[] | undefined): string | undefined {
+function firstStr(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
-export default async function RoomsFinderPage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    date?: string | string[];
-    slot?: string | string[];
-    building?: string | string[];
-    floor?: string | string[];
-    type?: string | string[];
-    free?: string | string[];
-  }>;
-}) {
+export default async function RoomsFinderPage({ searchParams }) {
   const actor = await requirePageSession();
   const raw = await searchParams;
 
@@ -32,21 +19,20 @@ export default async function RoomsFinderPage({
     dateRaw && /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)
       ? dateRaw
       : defaultIstDateString();
-  const slotIdParam = firstStr(raw.slot) ?? "";
-  const buildingId = firstStr(raw.building) ?? "";
+  const slotIdParam = firstStr(raw.slot) || "";
+  const buildingId = firstStr(raw.building) || "";
   const floorRaw = firstStr(raw.floor);
-  const floor =
-    floorRaw !== undefined && /^\d+$/.test(floorRaw) ? Number(floorRaw) : null;
-  const typeRaw = firstStr(raw.type) ?? "";
+  const floor = floorRaw !== undefined && /^\d+$/.test(floorRaw) ? Number(floorRaw) : null;
+  const typeRaw = firstStr(raw.type) || "";
   const roomKind = ["CLASSROOM", "LECTURE_HALL", "COMPUTER_LAB", "SEMINAR_ROOM"].includes(typeRaw)
-    ? (typeRaw as RoomKind)
+    ? typeRaw
     : "";
   const onlyFree = firstStr(raw.free) === "true";
 
   const metadata = await getRoomFinderMetadata(actor.id);
   const initialSlotId =
-    (slotIdParam && metadata.timeSlots.find((s) => s.id === slotIdParam)?.id) ??
-    metadata.timeSlots[0]?.id ??
+    (slotIdParam && metadata.timeSlots.find((s) => s.id === slotIdParam)?.id) ||
+    metadata.timeSlots[0]?.id ||
     "";
 
   const initialSnapshot = await getRoomAvailabilitySnapshot(actor.departmentId, {

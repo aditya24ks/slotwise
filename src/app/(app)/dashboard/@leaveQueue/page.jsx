@@ -72,9 +72,7 @@ export default async function DashboardLeaveQueueSlot() {
           }
           className="button button-secondary"
         >
-          {["ADMIN", "COORDINATOR", "HOD"].includes(actor.role)
-            ? "Overrides"
-            : "Leave"}
+          {["ADMIN", "COORDINATOR", "HOD"].includes(actor.role) ? "Overrides" : "Leave"}
           <ArrowUpRight size={15} aria-hidden="true" />
         </Link>
       </div>
@@ -90,7 +88,7 @@ export default async function DashboardLeaveQueueSlot() {
               className="rounded-control border border-border-subtle bg-surface-subtle px-3 py-2 text-xs"
             >
               <strong>{r.action}</strong> →{" "}
-              {r.newRoom ? `Room ${r.newRoom.roomNumber ?? r.newRoom.code}` : "—"}
+              {r.newRoom ? `Room ${r.newRoom.roomNumber || r.newRoom.code}` : "—"}
               {r.aiReasoning && (
                 <p className="mt-0.5 truncate text-text-secondary">{r.aiReasoning}</p>
               )}

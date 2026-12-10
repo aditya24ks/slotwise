@@ -1,11 +1,13 @@
+// src/features/scheduler/timetable-publisher.jsx
+// Topic: Unit IV & V - Uncontrolled File Input (useRef), Client Validation & useMemo (CO4, CO5)
+// Allows administrators to upload, validate, export, and publish JSON schedules campus-wide.
 "use client";
 
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchTimetableJsonApi, publishTimetableJsonApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { TimetableAnalysisResult } from "@/features/scheduler/timetable-upload-schema";
-import type { ActiveScheduleRow } from "@/server/services/timetable-publisher";
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -17,88 +19,74 @@ import {
   Upload,
 } from "lucide-react";
 
-interface PreviewPayload {
-  analysis: TimetableAnalysisResult;
-  preview: {
-    effectiveFromDate: string;
-    materializeWeeks: number;
-    previousActiveTemplates: number;
-    incomingTemplates: number;
-    sessionsToCancel: number;
-    preservedHighPrioritySessions: number;
-    estimatedNewSessions: number;
-  };
-}
+const DAY_LABELS = { 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri" };
 
-interface PublishPayload {
-  effectiveFromDate: string;
-  materializeWeeks: number;
-  previousActiveTemplates: number;
-  publishedTemplates: number;
-  cancelledUpcomingSessions: number;
-  materializedSessions: number;
-  skippedDueToOverrides: number;
-  publishedAt: string;
-  message: string;
-}
+// Lightweight client-side pre-validation before sending payload to server
+function preValidateTimetablePayload(rawText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: "Invalid JSON syntax. Please check brackets, quotes, and commas." };
+  }
 
-const DAY_NAMES: Record<number, string> = {
-  1: "Mon",
-  2: "Tue",
-  3: "Wed",
-  4: "Thu",
-  5: "Fri",
-};
+  const root =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed)
+      ? { timetable: parsed }
+      : null;
+
+  if (!root || !Array.isArray(root.timetable) || root.timetable.length === 0) {
+    return {
+      ok: false,
+      error: "JSON must include a non-empty 'timetable' array of schedule entries.",
+    };
+  }
+
+  for (let i = 0; i < Math.min(root.timetable.length, 50); i++) {
+    const item = root.timetable[i];
+    if (!item || typeof item !== "object" || !item.day || !item.slot || !item.section || !item.room) {
+      return {
+        ok: false,
+        error: `Entry ${i + 1} is missing required fields (day, slot, section, subject, teacher, room).`,
+      };
+    }
+  }
+
+  return { ok: true, root };
+}
 
 export function TimetablePublisherWorkspace({
   initialSummary,
   initialRows,
   recentPublishes,
   defaultEffectiveDate,
-}: {
-  initialSummary: {
-    totalWeeklySessions: number;
-    lectureCount: number;
-    labCount: number;
-    activeRoomsUsed: number;
-    totalRooms: number;
-    totalFaculty: number;
-    totalSections: number;
-    fullDaySections: number;
-    afternoonSections: number;
-  };
-  initialRows: ActiveScheduleRow[];
-  recentPublishes: Array<{
-    id: string;
-    action: string;
-    note: string;
-    createdAt: string;
-  }>;
-  defaultEffectiveDate: string;
 }) {
   const router = useRouter();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef(null);
 
   const [jsonText, setJsonText] = useState("");
-  const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
+  const [loadedFileName, setLoadedFileName] = useState(null);
   const [effectiveFromDate, setEffectiveFromDate] = useState(defaultEffectiveDate);
   const [materializeWeeks, setMaterializeWeeks] = useState(2);
   const [allowBreakSlot, setAllowBreakSlot] = useState(false);
   const [allowReservedBufferRooms, setAllowReservedBufferRooms] = useState(false);
   const [notes, setNotes] = useState("");
 
-  const [pendingAction, setPendingAction] = useState<"load" | "preview" | "publish" | null>(null);
-  const [previewResult, setPreviewResult] = useState<PreviewPayload | null>(null);
-  const [publishResult, setPublishResult] = useState<PublishPayload | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [errorDetails, setErrorDetails] = useState<string[]>([]);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [previewResult, setPreviewResult] = useState(null);
+  const [publishResult, setPublishResult] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [errorDetails, setErrorDetails] = useState([]);
 
-  // Active schedule filters
-  const [dayFilter, setDayFilter] = useState<number | 0>(0);
-  const [slotFilter, setSlotFilter] = useState<number | 0>(0);
-  const [typeFilter, setTypeFilter] = useState<"ALL" | "LECTURE" | "LAB">("ALL");
+  // Table filter states
+  const [dayFilter, setDayFilter] = useState(0);
+  const [slotFilter, setSlotFilter] = useState(0);
+  const [typeFilter, setTypeFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Derived filtered list cached with useMemo so typing in the form does not re-filter 1,436 rows unnecessarily
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return initialRows.filter((row) => {
@@ -116,7 +104,7 @@ export function TimetablePublisherWorkspace({
     });
   }, [initialRows, dayFilter, slotFilter, typeFilter, searchQuery]);
 
-  async function handleFileSelect(file: File | null) {
+  async function handleFileSelect(file) {
     if (!file) return;
     setErrorMessage(null);
     setErrorDetails([]);
@@ -137,14 +125,13 @@ export function TimetablePublisherWorkspace({
     setErrorDetails([]);
     setPreviewResult(null);
     try {
-      const res = await fetch("/api/scheduler/timetable-json");
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMessage(data.message ?? "Could not export active timetable JSON.");
+      const { ok, data } = await fetchTimetableJsonApi();
+      if (!ok) {
+        setErrorMessage(data.message || "Could not load active timetable JSON.");
         return;
       }
       setJsonText(JSON.stringify(data, null, 2));
-      setLoadedFileName("campusflow-active-timetable.json (live DB export)");
+      setLoadedFileName("campusflow-active-timetable.json (live DB)");
     } catch {
       setErrorMessage("Network error loading active timetable JSON.");
     } finally {
@@ -152,31 +139,28 @@ export function TimetablePublisherWorkspace({
     }
   }
 
-  function buildRequestEnvelope(action: "preview" | "publish") {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(jsonText);
-    } catch {
-      setErrorMessage("Malformed JSON syntax. Verify brackets, quotes, and commas.");
-      return null;
+  async function submitTimetableAction(action) {
+    if (!jsonText.trim()) {
+      setErrorMessage("Upload a .json file, paste timetable JSON, or load current live JSON first.");
+      return;
     }
 
-    const baseObj =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : Array.isArray(parsed)
-        ? { timetable: parsed }
-        : null;
-
-    if (!baseObj) {
-      setErrorMessage("JSON root must be an object with a timetable array or an entry array.");
-      return null;
+    const check = preValidateTimetablePayload(jsonText);
+    if (!check.ok) {
+      setErrorMessage(check.error);
+      setErrorDetails([]);
+      return;
     }
 
-    return {
+    setErrorMessage(null);
+    setErrorDetails([]);
+    if (action === "publish") setPublishResult(null);
+    else setPreviewResult(null);
+
+    const requestBody = {
       action,
       payload: {
-        ...baseObj,
+        ...check.root,
         effectiveFromDate,
         materializeWeeks,
         allowBreakSlot,
@@ -184,46 +168,23 @@ export function TimetablePublisherWorkspace({
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       },
     };
-  }
-
-  async function runAction(action: "preview" | "publish") {
-    if (!jsonText.trim()) {
-      setErrorMessage("Upload a .json file, paste timetable JSON, or load current live JSON first.");
-      return;
-    }
-
-    setErrorMessage(null);
-    setErrorDetails([]);
-    if (action === "publish") {
-      setPublishResult(null);
-    } else {
-      setPreviewResult(null);
-    }
-
-    const body = buildRequestEnvelope(action);
-    if (!body) return;
 
     setPendingAction(action);
     try {
-      const res = await fetch("/api/scheduler/timetable-json", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setErrorMessage(data.message ?? "Timetable validation or publish failed.");
-        const errList: string[] = Array.isArray(data.analysis?.errors)
-          ? data.analysis.errors.slice(0, 20).map((e: { message: string }) => e.message)
+      const { ok, data } = await publishTimetableJsonApi(requestBody);
+      if (!ok) {
+        setErrorMessage(data.message || "Timetable validation or publish failed.");
+        const details = Array.isArray(data.analysis?.errors)
+          ? data.analysis.errors.slice(0, 20).map((err) => err.message)
           : [];
-        setErrorDetails(errList);
+        setErrorDetails(details);
         return;
       }
 
       if (action === "preview") {
-        setPreviewResult(data as PreviewPayload);
+        setPreviewResult(data);
       } else {
-        setPublishResult(data as PublishPayload);
+        setPublishResult(data);
         setPreviewResult(null);
         router.refresh();
       }
@@ -236,7 +197,6 @@ export function TimetablePublisherWorkspace({
 
   return (
     <div className="grid gap-6">
-      {/* KPI strip */}
       <div className="dashboard-stats">
         <section className="stat-card">
           <p className="eyebrow">ACTIVE WEEKLY SLOTS</p>
@@ -270,7 +230,6 @@ export function TimetablePublisherWorkspace({
         </section>
       </div>
 
-      {/* JSON Upload & Publish Panel */}
       <section className="schedule-panel" aria-labelledby="tt-upload-heading">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -279,8 +238,8 @@ export function TimetablePublisherWorkspace({
               Upload, Validate &amp; Implement Campus Timetable JSON
             </h2>
             <p className="mt-1 max-w-3xl text-sm text-text-secondary">
-              Upload a full <code>normalized-compact-v3</code> dataset JSON or a compact{" "}
-              <code>{"{ timetable: [...] }"}</code> schedule update. Publishing replaces active weekly templates campus-wide and updates upcoming classes for every faculty, student, and room screen while preserving Exam overrides.
+              Upload a full <code>normalized-compact-v3</code> dataset JSON or compact{" "}
+              <code>{"{ timetable: [...] }"}</code> update. Publishing updates active weekly templates and upcoming sessions for all students, faculty, and rooms.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -315,7 +274,7 @@ export function TimetablePublisherWorkspace({
                   type="file"
                   accept="application/json,.json"
                   className="hidden"
-                  onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)}
+                  onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
                 />
                 <Button
                   type="button"
@@ -439,7 +398,7 @@ export function TimetablePublisherWorkspace({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => runAction("preview")}
+                onClick={() => submitTimetableAction("preview")}
                 disabled={pendingAction !== null || !jsonText.trim()}
               >
                 {pendingAction === "preview" ? "Validating..." : "Validate & Preview"}
@@ -447,7 +406,7 @@ export function TimetablePublisherWorkspace({
               <Button
                 type="button"
                 variant="primary"
-                onClick={() => runAction("publish")}
+                onClick={() => submitTimetableAction("publish")}
                 disabled={pendingAction !== null || !jsonText.trim()}
               >
                 <CalendarCheck2 size={15} aria-hidden="true" />
@@ -457,7 +416,6 @@ export function TimetablePublisherWorkspace({
           </div>
         </div>
 
-        {/* Error feedback */}
         {errorMessage && (
           <div
             role="alert"
@@ -477,7 +435,6 @@ export function TimetablePublisherWorkspace({
           </div>
         )}
 
-        {/* Preview Summary */}
         {previewResult && (
           <div
             role="status"
@@ -527,7 +484,6 @@ export function TimetablePublisherWorkspace({
           </div>
         )}
 
-        {/* Publish Confirmation */}
         {publishResult && (
           <div
             role="status"
@@ -546,7 +502,6 @@ export function TimetablePublisherWorkspace({
         )}
       </section>
 
-      {/* Active Weekly Schedule Explorer & Recent Publishes */}
       <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
         <section className="schedule-panel" aria-labelledby="active-tt-heading">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -600,7 +555,7 @@ export function TimetablePublisherWorkspace({
               <select
                 aria-label="Filter class type"
                 value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value as "ALL" | "LECTURE" | "LAB")}
+                onChange={(e) => setTypeFilter(e.target.value)}
                 className="h-9 rounded-control border border-border-control bg-canvas px-2.5 text-xs"
               >
                 <option value="ALL">All Types</option>
@@ -629,7 +584,7 @@ export function TimetablePublisherWorkspace({
                     className="border-b border-border-subtle/70 hover:bg-surface-hover/50"
                   >
                     <td className="py-2 pr-3 font-medium">
-                      {DAY_NAMES[row.day] ?? `D${row.day}`} · S{row.slotNumber}{" "}
+                      {DAY_LABELS[row.day] || `D${row.day}`} · S{row.slotNumber}{" "}
                       <span className="text-text-secondary">({row.timeLabel})</span>
                     </td>
                     <td className="py-2 pr-3 font-semibold">{row.sectionCode}</td>

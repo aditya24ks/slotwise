@@ -1,59 +1,210 @@
+// src/features/analytics/campus-analytics.jsx
+// Topic: Unit IV & V - Debounced Fetch (useEffect), useOptimistic, useRef CSV & Validation (CO4, CO5)
+// Merged StudentLookupPanel + SectionAnalyticsWorkspace for live student/section analytics.
 "use client";
 
-import { useOptimistic, useRef, useState, useTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { searchStudentsApi } from "@/api";
 import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
   FileSpreadsheet,
+  Search,
   Upload,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AttendanceStatus } from "@/generated/prisma/enums";
 import { markAttendanceAction, uploadBulkMarksAction } from "./actions";
-import { parseMarksCsvText } from "./schema";
-import type { SectionStudentAnalyticsRow } from "@/server/services/analytics";
 
-interface SectionAnalyticsProps {
-  section: {
-    id: string;
-    code: string;
-    name: string;
-    studentCount: number;
-    semesterNumber: number | null;
-    homeBuildingCode: string | null;
-    avgCgpa: number | null;
-  };
-  targetDate: string;
-  activeCourseId: string;
-  canModifyActiveCourse: boolean;
-  courses: Array<{ id: string; code: string; name: string; teacherTaughtByMe: boolean }>;
-  assessments: Array<{
-    id: string;
-    courseId: string;
-    courseCode: string;
-    title: string;
-    type: string;
-    maxMarks: number;
-    weightage: number;
-    syllabusUnit: string;
-  }>;
-  students: SectionStudentAnalyticsRow[];
-  lackingQueue: SectionStudentAnalyticsRow[];
-  cgpaBuckets: Array<{ label: string; count: number }>;
-}
-
-const ATTENDANCE_BUTTONS: Array<{ status: AttendanceStatus; short: string }> = [
-  { status: AttendanceStatus.PRESENT, short: "P" },
-  { status: AttendanceStatus.ABSENT, short: "A" },
-  { status: AttendanceStatus.LATE, short: "L" },
-  { status: AttendanceStatus.DUTY_LEAVE, short: "DL" },
+const ATTENDANCE_OPTIONS = [
+  { status: "PRESENT", short: "P" },
+  { status: "ABSENT", short: "A" },
+  { status: "LATE", short: "L" },
+  { status: "DUTY_LEAVE", short: "DL" },
 ];
 
+// Simple hand-written CSV parser + client validation before sending marks to Server Action
+function parseMarksCsv(csvText, maxMarks) {
+  const lines = csvText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const rows = [];
+  const errors = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i === 0 && line.toLowerCase().includes("regno")) continue;
+
+    const parts = line.split(",").map((p) => p.trim());
+    if (parts.length < 2) {
+      errors.push(`Line ${i + 1}: expected "regNo,marksObtained".`);
+      continue;
+    }
+
+    const regNo = parts[0];
+    const marks = Number(parts[1]);
+    if (!regNo || Number.isNaN(marks) || marks < 0 || marks > maxMarks) {
+      errors.push(`Line ${i + 1}: invalid regNo or marks outside 0–${maxMarks}.`);
+      continue;
+    }
+
+    rows.push({ regNo, marksObtained: marks });
+  }
+
+  return { rows, errors };
+}
+
+// 1. Debounced Student Lookup Directory (Search API + AbortController cleanup)
+export function StudentLookupPanel({ initialStudents, isStudentView }) {
+  const [query, setQuery] = useState("");
+  const [students, setStudents] = useState(initialStudents);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (isStudentView) return;
+    const trimmed = query.trim();
+    if (!trimmed) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const { ok, data } = await searchStudentsApi(trimmed, controller.signal);
+        if (!ok) {
+          setError(data.message || "Could not search students.");
+          return;
+        }
+        setStudents(data.students || []);
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError("Network error while searching students.");
+        }
+      } finally {
+        setLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, isStudentView]);
+
+  return (
+    <div className="grid gap-6">
+      {!isStudentView && (
+        <section className="schedule-panel" aria-labelledby="student-search-heading">
+          <p className="eyebrow">INSTANT DIRECTORY · 4,363 STUDENTS</p>
+          <h2 id="student-search-heading" className="text-lg font-semibold">
+            Search by Registration No, Name, or Section
+          </h2>
+          <div className="mt-3 grid gap-2 sm:max-w-lg">
+            <label htmlFor="student-search-input" className="sr-only">
+              Search student by registration number, name, or section
+            </label>
+            <div className="relative">
+              <Input
+                id="student-search-input"
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQuery(val);
+                  if (val.trim() === "") {
+                    setStudents(initialStudents);
+                    setError(null);
+                  }
+                }}
+                placeholder="Try 12404352, K24CB, or student name..."
+                className="pl-10"
+              />
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-xs text-text-secondary" role="status">
+              {loading
+                ? "Searching student records..."
+                : query.trim()
+                ? `Showing ${students.length} matching result(s).`
+                : "Showing Top 25 students by overall batch rank. Type to filter all 4,363 records."}
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="mt-2 text-sm text-danger">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="schedule-panel" aria-labelledby="student-results-heading">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="student-results-heading" className="text-lg font-semibold">
+            {isStudentView ? "Your Linked Academic Record" : "Student Results"}
+          </h2>
+          <span className="small-tag">{students.length} shown</span>
+        </div>
+
+        {students.length === 0 ? (
+          <p className="mt-4 text-sm text-text-secondary">
+            No student matched your query. Try a registration number like <code>12404352</code> or section code <code>K24CB</code>.
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {students.map((st) => (
+              <Link
+                key={st.id}
+                href={`/dashboard/students/${encodeURIComponent(st.regNo)}`}
+                className="group flex flex-col justify-between rounded-control border border-border-subtle bg-surface-subtle p-4 transition-colors hover:border-primary hover:bg-canvas"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <strong className="text-base text-text-primary group-hover:underline">
+                        {st.name}
+                      </strong>
+                      <p className="text-xs text-text-secondary">
+                        RegNo: <strong>{st.regNo}</strong> · Section{" "}
+                        <strong>{st.sectionCode}</strong>
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-primary-tint px-2.5 py-0.5 text-[11px] font-semibold text-info">
+                      #{st.overallRank || "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-border-subtle pt-2.5 text-xs">
+                  <span>
+                    CGPA: <strong>{st.cgpa.toFixed(2)}</strong> · Sec #{st.sectionRank || "—"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-medium text-success">
+                    <UserCheck size={12} aria-hidden="true" />
+                    {st.academicStatus.replace("_", " ")}
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// 2. Section Performance Workspace (Optimistic Attendance, Uncontrolled File Ref CSV Upload, DENSE_RANK)
 export function SectionAnalyticsWorkspace({
   section,
   targetDate,
@@ -64,47 +215,39 @@ export function SectionAnalyticsWorkspace({
   students,
   lackingQueue,
   cgpaBuckets,
-}: SectionAnalyticsProps) {
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [attendanceMsg, setAttendanceMsg] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
+  const [attendanceMsg, setAttendanceMsg] = useState(null);
 
-  // React 19 useOptimistic for immediate UI feedback when faculty clicks P/A/L/E
   const [optimisticStudents, setOptimisticAttendance] = useOptimistic(
     students,
-    (
-      state: SectionStudentAnalyticsRow[],
-      update: { studentId: string; status: AttendanceStatus }
-    ) =>
+    (state, update) =>
       state.map((st) =>
         st.studentId === update.studentId ? { ...st, todayStatus: update.status } : st
       )
   );
 
-  // Bulk CSV marks upload via uncontrolled file input ref + preview
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef(null);
   const sectionAssessments = assessments.filter(
     (a) => !activeCourseId || a.courseId === activeCourseId
   );
   const [selectedAssessmentId, setSelectedAssessmentId] = useState(
-    sectionAssessments[0]?.id ?? assessments[0]?.id ?? ""
+    sectionAssessments[0]?.id || assessments[0]?.id || ""
   );
   const [csvText, setCsvText] = useState("");
   const [csvPending, setCsvPending] = useState(false);
-  const [csvStatus, setCsvStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [csvStatus, setCsvStatus] = useState(null);
 
   const maxBucket = Math.max(1, ...cgpaBuckets.map((b) => b.count));
 
-  function updateContextParams(nextCourseId: string, nextDate: string) {
+  function updateContextParams(nextCourseId, nextDate) {
     router.push(
       `/dashboard/sections/${encodeURIComponent(section.code)}?courseId=${encodeURIComponent(nextCourseId)}&date=${encodeURIComponent(nextDate)}`
     );
   }
 
-  function handleMarkAttendance(studentId: string, status: AttendanceStatus) {
+  function handleMarkAttendance(studentId, status) {
     if (!canModifyActiveCourse || !activeCourseId) return;
     setAttendanceMsg(null);
     startTransition(async () => {
@@ -117,9 +260,7 @@ export function SectionAnalyticsWorkspace({
         status,
       });
       setAttendanceMsg({ ok: res.ok, text: res.message });
-      if (res.ok) {
-        router.refresh();
-      }
+      if (res.ok) router.refresh();
     });
   }
 
@@ -142,7 +283,14 @@ export function SectionAnalyticsWorkspace({
 
   async function handleBulkMarksSubmit() {
     if (csvPending || !selectedAssessmentId) return;
-    const rows = parseMarksCsvText(csvText);
+    const chosenAssessment = assessments.find((a) => a.id === selectedAssessmentId);
+    const maxMarks = chosenAssessment?.maxMarks || 100;
+    const { rows, errors } = parseMarksCsv(csvText, maxMarks);
+
+    if (errors.length > 0) {
+      setCsvStatus({ ok: false, text: errors[0] });
+      return;
+    }
     if (rows.length === 0) {
       setCsvStatus({
         ok: false,
@@ -160,9 +308,7 @@ export function SectionAnalyticsWorkspace({
         rows,
       });
       setCsvStatus({ ok: res.ok, text: res.message });
-      if (res.ok) {
-        router.refresh();
-      }
+      if (res.ok) router.refresh();
     } finally {
       setCsvPending(false);
     }
@@ -170,7 +316,6 @@ export function SectionAnalyticsWorkspace({
 
   return (
     <div className="grid gap-6">
-      {/* KPI cards */}
       <div className="dashboard-stats">
         <section className="stat-card">
           <span className="stat-icon lavender">
@@ -182,8 +327,8 @@ export function SectionAnalyticsWorkspace({
             <span className="stat-chip">Section {section.code}</span>
           </div>
           <small>
-            Avg CGPA: {section.avgCgpa?.toFixed(2) ?? "—"} · Home Block{" "}
-            {section.homeBuildingCode ?? "CSE"}
+            Avg CGPA: {section.avgCgpa?.toFixed(2) || "—"} · Home Block{" "}
+            {section.homeBuildingCode || "CSE"}
           </small>
         </section>
 
@@ -232,7 +377,6 @@ export function SectionAnalyticsWorkspace({
         </section>
       </div>
 
-      {/* Students Lacking Behind Priority Queue + Pure CSS CGPA Chart */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="schedule-panel" aria-labelledby="lacking-queue-heading">
           <p className="eyebrow">EARLY INTERVENTION QUEUE</p>
@@ -312,11 +456,10 @@ export function SectionAnalyticsWorkspace({
         </section>
       </div>
 
-      {/* Bulk CSV Marks Upload (useRef + Zod + Server Action) */}
       <section className="schedule-panel" aria-labelledby="bulk-csv-heading">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="eyebrow">BULK MARKS UPLOAD (USEREF + ZOD + TRANSACTION)</p>
+            <p className="eyebrow">BULK MARKS UPLOAD (USEREF + CLIENT VALIDATION)</p>
             <h2 id="bulk-csv-heading" className="text-lg font-semibold">
               Upload Assessment Marks via CSV
             </h2>
@@ -401,14 +544,13 @@ export function SectionAnalyticsWorkspace({
             <div className="flex justify-end">
               <Button onClick={handleBulkMarksSubmit} disabled={csvPending || !selectedAssessmentId}>
                 <Upload size={15} aria-hidden="true" />
-                {csvPending ? "Validating & saving marks…" : "Commit CSV Marks"}
+                {csvPending ? "Validating & saving marks..." : "Commit CSV Marks"}
               </Button>
             </div>
           </div>
         )}
       </section>
 
-      {/* DENSE_RANK() Student Table + useOptimistic Attendance Marking */}
       <section className="schedule-panel" aria-labelledby="section-leaderboard-heading">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -499,7 +641,7 @@ export function SectionAnalyticsWorkspace({
                   </td>
                   <td className="py-2.5 pr-3">
                     <div className="flex items-center gap-1">
-                      {ATTENDANCE_BUTTONS.map((btn) => {
+                      {ATTENDANCE_OPTIONS.map((btn) => {
                         const active = st.todayStatus === btn.status;
                         return (
                           <button
@@ -511,7 +653,7 @@ export function SectionAnalyticsWorkspace({
                             title={`Mark ${st.name} ${btn.status}`}
                             className={`h-7 w-7 rounded border text-[11px] font-semibold transition-colors ${
                               active
-                                ? btn.status === AttendanceStatus.ABSENT
+                                ? btn.status === "ABSENT"
                                   ? "border-danger bg-danger text-white"
                                   : "border-primary bg-primary text-on-primary"
                                 : "border-border-control bg-canvas text-text-primary hover:bg-surface-hover"

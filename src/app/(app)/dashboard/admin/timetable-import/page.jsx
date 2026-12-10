@@ -4,7 +4,7 @@ import {
   getAdminTimetableConsoleData,
   TIMETABLE_PUBLISH_ROLES,
 } from "@/server/services/timetable-publisher";
-import { TimetablePublisherWorkspace } from "@/features/scheduler/timetable-publisher-workspace";
+import { TimetablePublisherWorkspace } from "@/features/scheduler/timetable-publisher";
 
 export default async function AdminTimetableImportPage() {
   const actor = await requirePageSession();

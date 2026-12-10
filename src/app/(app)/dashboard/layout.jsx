@@ -1,14 +1,6 @@
-import { Suspense, type ReactNode } from "react";
+import { Suspense } from "react";
 
-export default function DashboardParallelLayout({
-  children,
-  liveRooms,
-  leaveQueue,
-}: {
-  children: ReactNode;
-  liveRooms: ReactNode;
-  leaveQueue: ReactNode;
-}) {
+export default function DashboardParallelLayout({ children, liveRooms, leaveQueue }) {
   return (
     <>
       {children}

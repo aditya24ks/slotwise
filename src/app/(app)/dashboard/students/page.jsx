@@ -1,6 +1,6 @@
 import { requirePageSession } from "@/server/auth/page-session";
 import { searchStudents } from "@/server/services/analytics";
-import { StudentLookupPanel } from "@/features/analytics/student-lookup-panel";
+import { StudentLookupPanel } from "@/features/analytics/campus-analytics";
 
 export default async function StudentsDirectoryPage() {
   const actor = await requirePageSession();

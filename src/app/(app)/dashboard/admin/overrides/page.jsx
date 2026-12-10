@@ -2,17 +2,13 @@ import { requirePageSession } from "@/server/auth/page-session";
 import { CAMPUS_OPS_ROLES } from "@/server/auth/campus-scope";
 import { defaultIstDateString } from "@/server/services/rooms";
 import { getOverrideSimulatorData } from "@/lib/scheduler/clashResolver";
-import { OverrideSimulatorWorkspace } from "@/features/scheduler/override-simulator-workspace";
+import { OverrideSimulatorWorkspace } from "@/features/scheduler/override-simulator";
 
-function firstStr(val: string | string[] | undefined): string | undefined {
+function firstStr(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
-export default async function ExamOverridesPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ date?: string | string[] }>;
-}) {
+export default async function ExamOverridesPage({ searchParams }) {
   const actor = await requirePageSession();
   if (!CAMPUS_OPS_ROLES.includes(actor.role)) {
     return (

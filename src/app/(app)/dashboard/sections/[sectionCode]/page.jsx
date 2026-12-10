@@ -3,19 +3,13 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requirePageSession } from "@/server/auth/page-session";
 import { getSectionAnalytics } from "@/server/services/analytics";
-import { SectionAnalyticsWorkspace } from "@/features/analytics/section-analytics-workspace";
+import { SectionAnalyticsWorkspace } from "@/features/analytics/campus-analytics";
 
-function firstStr(val: string | string[] | undefined): string | undefined {
+function firstStr(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
-export default async function SectionAnalyticsPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ sectionCode: string }>;
-  searchParams: Promise<{ courseId?: string | string[]; date?: string | string[] }>;
-}) {
+export default async function SectionAnalyticsPage({ params, searchParams }) {
   const actor = await requirePageSession();
   if (actor.role === "STUDENT") {
     return (

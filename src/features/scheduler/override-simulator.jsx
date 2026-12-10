@@ -1,7 +1,11 @@
+// src/features/scheduler/override-simulator.jsx
+// Topic: Unit IV & V - Controlled Forms, Client Validation & REST Mutations (CO4, CO5)
+// Simulates high-priority Exam / Emergency overrides backed by PostgreSQL transactions.
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { scanClashesApi, triggerExamOverrideApi } from "@/api";
 import {
   AlertTriangle,
   ArrowRight,
@@ -13,118 +17,75 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SessionType } from "@/generated/prisma/enums";
-import type {
-  ExamOverrideResult,
-  ResolveAllClashesResult,
-} from "@/lib/scheduler/clashResolver";
 
-interface OverrideSimulatorProps {
-  initialData: {
-    date: string;
-    timeSlots: Array<{ id: string; label: string; slotNumber: number | null }>;
-    rooms: Array<{
-      id: string;
-      roomNumber: string;
-      buildingCode: string;
-      floor: number;
-      capacity: number;
-    }>;
-    sections: Array<{ id: string; code: string; size: number }>;
-    courses: Array<{ id: string; code: string; name: string }>;
-    occupiedSessions: Array<{
-      id: string;
-      timeSlotId: string;
-      timeSlotLabel: string;
-      roomId: string;
-      roomNumber: string;
-      buildingCode: string;
-      floor: number;
-      roomCapacity: number;
-      sectionId: string;
-      sectionCode: string;
-      courseCode: string;
-      teacherName: string;
-    }>;
-    recentLogs: Array<{
-      id: string;
-      action: string;
-      triggerSource: string;
-      fromRoom: string | null;
-      toRoom: string | null;
-      walkingMinutes: number | null;
-      aiReasoning: string | null;
-      isApproved: boolean;
-      createdAt: string;
-    }>;
-  };
-}
-
-export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorProps) {
+export function OverrideSimulatorWorkspace({ initialData }) {
   const router = useRouter();
-  const firstOccupied = initialData.occupiedSessions[0] ?? null;
+  const firstOccupied = initialData.occupiedSessions[0] || null;
 
   const [date, setDate] = useState(initialData.date);
   const [timeSlotId, setTimeSlotId] = useState(
-    firstOccupied?.timeSlotId ?? initialData.timeSlots[0]?.id ?? ""
+    firstOccupied?.timeSlotId || initialData.timeSlots[0]?.id || ""
   );
   const [roomId, setRoomId] = useState(
-    firstOccupied?.roomId ?? initialData.rooms[0]?.id ?? ""
+    firstOccupied?.roomId || initialData.rooms[0]?.id || ""
   );
-  const [incomingType, setIncomingType] = useState<"EXAM" | "EMERGENCY_EVENT">(
-    SessionType.EXAM
-  );
+  const [incomingType, setIncomingType] = useState("EXAM");
 
-  // Pick a default incoming section that is NOT the currently occupying section
-  const nonCollidingDefaultSection =
-    initialData.sections.find((s) => s.id !== firstOccupied?.sectionId) ??
+  // Pick a default incoming section different from the occupying class so it shows displacement
+  const defaultIncomingSection =
+    initialData.sections.find((s) => s.id !== firstOccupied?.sectionId) ||
     initialData.sections[0];
-  const [sectionId, setSectionId] = useState(nonCollidingDefaultSection?.id ?? "");
-  const [courseId, setCourseId] = useState(initialData.courses[0]?.id ?? "");
+  const [sectionId, setSectionId] = useState(defaultIncomingSection?.id || "");
+  const [courseId, setCourseId] = useState(initialData.courses[0]?.id || "");
   const [reason, setReason] = useState("");
 
   const [overridePending, setOverridePending] = useState(false);
-  const [overrideResult, setOverrideResult] = useState<ExamOverrideResult | null>(null);
+  const [overrideResult, setOverrideResult] = useState(null);
 
   const [scanPending, setScanPending] = useState(false);
-  const [scanResult, setScanResult] = useState<ResolveAllClashesResult | null>(null);
+  const [scanResult, setScanResult] = useState(null);
 
-  function handleDateNavigate(nextDate: string) {
+  function handleDateNavigate(nextDate) {
     setDate(nextDate);
     router.push(`/dashboard/admin/overrides?date=${encodeURIComponent(nextDate)}`);
   }
 
-  function prefillFromOccupied(occ: OverrideSimulatorProps["initialData"]["occupiedSessions"][number]) {
+  function prefillFromOccupied(occ) {
     setTimeSlotId(occ.timeSlotId);
     setRoomId(occ.roomId);
-    const altSection = initialData.sections.find(
+    const otherSection = initialData.sections.find(
       (s) => s.id !== occ.sectionId && s.size <= occ.roomCapacity
     );
-    if (altSection) setSectionId(altSection.id);
+    if (otherSection) setSectionId(otherSection.id);
     setOverrideResult(null);
   }
 
-  async function submitOverride(e: FormEvent<HTMLFormElement>) {
+  async function submitOverride(e) {
     e.preventDefault();
     if (overridePending) return;
+
+    // Client-side form validation before calling API
+    if (!date || !timeSlotId || !roomId || !sectionId || !courseId) {
+      setOverrideResult({
+        ok: false,
+        message: "Please select date, time slot, room, section, and course first.",
+      });
+      return;
+    }
+
     setOverridePending(true);
     setOverrideResult(null);
 
     try {
-      const res = await fetch("/api/scheduler/override-room", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date,
-          timeSlotId,
-          roomId,
-          incomingType,
-          sectionId,
-          courseId,
-          reason: reason.trim() || undefined,
-        }),
+      const { data } = await triggerExamOverrideApi({
+        date,
+        timeSlotId,
+        roomId,
+        incomingType,
+        sectionId,
+        courseId,
+        reason: reason.trim() || undefined,
       });
-      const data = (await res.json()) as ExamOverrideResult;
       setOverrideResult(data);
       if (data.ok) {
         setReason("");
@@ -133,8 +94,6 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
     } catch {
       setOverrideResult({
         ok: false,
-        status: 400,
-        code: "VALIDATION_ERROR",
         message: "Network error while triggering room override.",
       });
     } finally {
@@ -142,45 +101,36 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
     }
   }
 
-  async function runOneClickExamOverride() {
+  async function runQuickExamDemo() {
     if (overridePending || !firstOccupied) return;
     const altSection =
       initialData.sections.find(
         (s) => s.id !== firstOccupied.sectionId && s.size <= firstOccupied.roomCapacity
-      ) ?? initialData.sections[0];
+      ) || initialData.sections[0];
     if (!altSection || !initialData.courses[0]) return;
 
     setTimeSlotId(firstOccupied.timeSlotId);
     setRoomId(firstOccupied.roomId);
-    setIncomingType(SessionType.EXAM);
+    setIncomingType("EXAM");
     setSectionId(altSection.id);
     setOverridePending(true);
     setOverrideResult(null);
 
     try {
-      const res = await fetch("/api/scheduler/override-room", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date,
-          timeSlotId: firstOccupied.timeSlotId,
-          roomId: firstOccupied.roomId,
-          incomingType: SessionType.EXAM,
-          sectionId: altSection.id,
-          courseId: initialData.courses[0].id,
-          reason: "End-moment examination room override simulation",
-        }),
+      const { data } = await triggerExamOverrideApi({
+        date,
+        timeSlotId: firstOccupied.timeSlotId,
+        roomId: firstOccupied.roomId,
+        incomingType: "EXAM",
+        sectionId: altSection.id,
+        courseId: initialData.courses[0].id,
+        reason: "End-moment examination room override simulation",
       });
-      const data = (await res.json()) as ExamOverrideResult;
       setOverrideResult(data);
-      if (data.ok) {
-        router.refresh();
-      }
+      if (data.ok) router.refresh();
     } catch {
       setOverrideResult({
         ok: false,
-        status: 400,
-        code: "VALIDATION_ERROR",
         message: "Network error during exam override simulation.",
       });
     } finally {
@@ -188,26 +138,17 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
     }
   }
 
-  async function handleResolveAllForDate() {
+  async function scanAndResolveDay() {
     if (scanPending) return;
     setScanPending(true);
     setScanResult(null);
     try {
-      const res = await fetch("/api/scheduler/resolve-all-clashes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date }),
-      });
-      const data = (await res.json()) as ResolveAllClashesResult;
+      const { data } = await scanClashesApi(date);
       setScanResult(data);
-      if (data.ok && data.resolvedCount > 0) {
-        router.refresh();
-      }
+      if (data.ok && data.resolvedCount > 0) router.refresh();
     } catch {
       setScanResult({
         ok: false,
-        status: 400,
-        code: "VALIDATION_ERROR",
         message: "Network error while scanning date for clashes.",
       });
     } finally {
@@ -217,7 +158,6 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
 
   return (
     <div className="grid gap-6">
-      {/* Top KPI & Quick Actions Strip */}
       <div className="dashboard-stats">
         <section className="stat-card">
           <span className="stat-icon lavender">
@@ -238,11 +178,11 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
           <p>One-click simulator</p>
           <div>
             <Button
-              onClick={runOneClickExamOverride}
+              onClick={runQuickExamDemo}
               disabled={overridePending || !firstOccupied}
             >
               {overridePending
-                ? "Overriding…"
+                ? "Overriding..."
                 : "Simulate End-Moment Exam Override"}
             </Button>
           </div>
@@ -261,17 +201,16 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
           <div>
             <Button
               variant="secondary"
-              onClick={handleResolveAllForDate}
+              onClick={scanAndResolveDay}
               disabled={scanPending}
             >
-              {scanPending ? "Scanning…" : "Scan & Resolve Clashes"}
+              {scanPending ? "Scanning..." : "Scan & Resolve Clashes"}
             </Button>
           </div>
           <small>Audits closed rooms &amp; capacity mismatches</small>
         </section>
       </div>
 
-      {/* Live Auto-Relocation / Override Outcome Banner */}
       {overrideResult && (
         <section
           role="status"
@@ -334,7 +273,7 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
           }`}
         >
           <p className="font-semibold">{scanResult.message}</p>
-          {scanResult.ok && scanResult.relocations.length > 0 && (
+          {scanResult.ok && scanResult.relocations?.length > 0 && (
             <ul className="mt-2 grid gap-1 text-xs">
               {scanResult.relocations.map((rel) => (
                 <li key={rel.displacedSessionId}>• {rel.reasoning}</li>
@@ -344,7 +283,6 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
         </section>
       )}
 
-      {/* Split Workspace: Custom Override Form + Occupied Target Picker */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="schedule-panel" aria-labelledby="override-form-heading">
           <p className="eyebrow">PRIORITY OVERRIDE ENGINE</p>
@@ -379,14 +317,10 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
                   id="override-type"
                   className="input"
                   value={incomingType}
-                  onChange={(e) =>
-                    setIncomingType(e.target.value as "EXAM" | "EMERGENCY_EVENT")
-                  }
+                  onChange={(e) => setIncomingType(e.target.value)}
                 >
-                  <option value={SessionType.EXAM}>EXAM (Priority 10)</option>
-                  <option value={SessionType.EMERGENCY_EVENT}>
-                    EMERGENCY_EVENT (Priority 8)
-                  </option>
+                  <option value="EXAM">EXAM (Priority 10)</option>
+                  <option value="EMERGENCY_EVENT">EMERGENCY_EVENT (Priority 8)</option>
                 </select>
               </div>
             </div>
@@ -483,13 +417,12 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
 
             <div className="flex justify-end">
               <Button type="submit" disabled={overridePending}>
-                {overridePending ? "Executing atomic override…" : "Execute Zero-Clash Override"}
+                {overridePending ? "Executing atomic override..." : "Execute Zero-Clash Override"}
               </Button>
             </div>
           </form>
         </section>
 
-        {/* Occupied Rooms Quick-Target Picker */}
         <section className="schedule-panel" aria-labelledby="occupied-targets-heading">
           <p className="eyebrow">OCCUPIED ROOMS ON {date}</p>
           <h2 id="occupied-targets-heading" className="text-lg font-semibold">
@@ -518,10 +451,7 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
                       {occ.courseCode} · {occ.sectionCode} · {occ.teacherName} (Cap {occ.roomCapacity})
                     </p>
                   </div>
-                  <Button
-                    variant="secondary"
-                    onClick={() => prefillFromOccupied(occ)}
-                  >
+                  <Button variant="secondary" onClick={() => prefillFromOccupied(occ)}>
                     Target room
                   </Button>
                 </li>
@@ -531,7 +461,6 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
         </section>
       </div>
 
-      {/* Reallocation Audit Log */}
       <section className="schedule-panel" aria-labelledby="reallocation-log-heading">
         <p className="eyebrow">AUDIT TRAIL</p>
         <h2 id="reallocation-log-heading" className="text-lg font-semibold">
@@ -563,13 +492,13 @@ export function OverrideSimulatorWorkspace({ initialData }: OverrideSimulatorPro
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       {log.fromRoom ? `${log.fromRoom} → ` : ""}
-                      <strong>{log.toRoom ?? "—"}</strong>
+                      <strong>{log.toRoom || "—"}</strong>
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       {log.walkingMinutes !== null ? `${log.walkingMinutes} min` : "—"}
                     </td>
                     <td className="py-2.5 pr-3 text-text-secondary">
-                      {log.aiReasoning ?? "—"}
+                      {log.aiReasoning || "—"}
                     </td>
                   </tr>
                 ))}

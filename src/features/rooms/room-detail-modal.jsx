@@ -1,79 +1,69 @@
+// src/features/rooms/room-detail-modal.jsx
+// Topic: Unit IV & V - Modal Event Cleanup, Client Validation & REST Mutations (CO4, CO5)
+// Merged RoomModalDialog + RoomAllocationForm using allocateRoomApi() from src/api.js.
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, MapPin } from "lucide-react";
+import { allocateRoomApi } from "@/api";
+import { AlertTriangle, CheckCircle2, MapPin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { RoomKind, SessionStatus, SessionType } from "@/generated/prisma/enums";
-import type { NearbyFreeRoom } from "@/server/services/rooms";
 
-interface RoomDetailProps {
-  date: string;
-  initialSlotId?: string;
-  canModifyRooms: boolean;
-  userRole: string;
-  room: {
-    id: string;
-    roomNumber: string;
-    name: string;
-    buildingCode: string;
-    buildingName: string;
-    campusZone: string;
-    floor: number;
-    roomKind: RoomKind;
-    capacity: number;
-    hasProjector: boolean;
-    hasSmartBoard: boolean;
-    hasAC: boolean;
-    isAccessible: boolean;
-    isActive: boolean;
-  };
-  slots: Array<{
-    timeSlotId: string;
-    label: string;
-    slotNumber: number | null;
-    isFree: boolean;
-    session: {
-      id: string;
-      sectionCode: string;
-      courseCode: string;
-      courseName: string;
-      teacherName: string;
-      teacherCode: string | null;
-      sessionType: SessionType;
-      status: SessionStatus;
-    } | null;
-  }>;
-  schedulableSessions: Array<{
-    id: string;
-    date: string;
-    timeSlotId: string;
-    timeSlotLabel: string;
-    sectionId: string;
-    sectionCode: string;
-    sectionSize: number;
-    courseCode: string;
-    courseName: string;
-    currentRoomId: string;
-    currentRoomNumber: string;
-    teacherName: string;
-  }>;
-  sections: Array<{
-    id: string;
-    code: string;
-    name: string;
-    strength: number;
-    studentCount: number | null;
-  }>;
-  courses: Array<{
-    id: string;
-    code: string;
-    name: string;
-  }>;
+// Modal drawer used by Next.js intercepting route /(.)[roomNumber]
+export function RoomModalDialog({ roomNumber, fullPageHref, children }) {
+  const router = useRouter();
+
+  useEffect(() => {
+    function handleEscape(event) {
+      if (event.key === "Escape") {
+        router.back();
+      }
+    }
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [router]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="room-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) router.back();
+      }}
+    >
+      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-panel bg-canvas p-6 shadow-2xl">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+          <div>
+            <p className="eyebrow">QUICK ROOM DRAWER</p>
+            <h1 id="room-modal-title" className="text-xl font-semibold">
+              Room {roomNumber}
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <a href={fullPageHref} className="button button-secondary">
+              Open full page
+            </a>
+            <Button
+              variant="secondary"
+              aria-label="Close room modal"
+              onClick={() => router.back()}
+            >
+              <X size={16} aria-hidden="true" />
+              Close
+            </Button>
+          </div>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
 }
 
+// Form to inspect 8-slot daily availability and move or schedule a class in this room
 export function RoomAllocationForm({
   date,
   initialSlotId,
@@ -84,35 +74,56 @@ export function RoomAllocationForm({
   schedulableSessions,
   sections,
   courses,
-}: RoomDetailProps) {
+}) {
   const router = useRouter();
-  const firstFreeSlot = slots.find((s) => s.isFree)?.timeSlotId ?? slots[0]?.timeSlotId ?? "";
+  const defaultFreeSlot =
+    slots.find((s) => s.isFree)?.timeSlotId || slots[0]?.timeSlotId || "";
+
   const [selectedSlotId, setSelectedSlotId] = useState(
-    (initialSlotId && slots.some((s) => s.timeSlotId === initialSlotId) ? initialSlotId : firstFreeSlot) || ""
+    (initialSlotId && slots.some((s) => s.timeSlotId === initialSlotId)
+      ? initialSlotId
+      : defaultFreeSlot) || ""
   );
-  const [mode, setMode] = useState<"move_session" | "book_extra">(
+  const [mode, setMode] = useState(
     schedulableSessions.length > 0 ? "move_session" : "book_extra"
   );
-  const [classSessionId, setClassSessionId] = useState(schedulableSessions[0]?.id ?? "");
-  const [sectionId, setSectionId] = useState(sections[0]?.id ?? "");
-  const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
+  const [classSessionId, setClassSessionId] = useState(
+    schedulableSessions[0]?.id || ""
+  );
+  const [sectionId, setSectionId] = useState(sections[0]?.id || "");
+  const [courseId, setCourseId] = useState(courses[0]?.id || "");
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
-  const [resultMessage, setResultMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [alternatives, setAlternatives] = useState<NearbyFreeRoom[]>([]);
+  const [resultMessage, setResultMessage] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [alternatives, setAlternatives] = useState([]);
 
-  const selectedSession = schedulableSessions.find((s) => s.id === classSessionId) ?? null;
-  const selectedSection = sections.find((s) => s.id === sectionId) ?? null;
-  const activeSeatNeed =
+  const selectedSession =
+    schedulableSessions.find((s) => s.id === classSessionId) || null;
+  const selectedSection = sections.find((s) => s.id === sectionId) || null;
+  const seatNeed =
     mode === "move_session"
-      ? selectedSession?.sectionSize ?? 0
-      : selectedSection?.studentCount ?? selectedSection?.strength ?? 0;
-  const overCapacity = activeSeatNeed > room.capacity;
+      ? selectedSession?.sectionSize || 0
+      : selectedSection?.studentCount || selectedSection?.strength || 0;
+  const overCapacity = seatNeed > room.capacity;
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    if (pending || !selectedSlotId) return;
+    if (pending) return;
+
+    // Client-side validation before sending request
+    if (!selectedSlotId) {
+      setErrorMessage("Please pick a time slot above before submitting.");
+      return;
+    }
+    if (mode === "move_session" && !classSessionId) {
+      setErrorMessage("Please select an active class to relocate.");
+      return;
+    }
+    if (mode === "book_extra" && (!sectionId || !courseId)) {
+      setErrorMessage("Please select both a section and a subject.");
+      return;
+    }
 
     setPending(true);
     setResultMessage(null);
@@ -140,20 +151,15 @@ export function RoomAllocationForm({
               reason: reason.trim() || undefined,
             };
 
-      const res = await fetch("/api/rooms/allocate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
+      const { ok, data } = await allocateRoomApi(payload);
 
-      if (!res.ok || !data.ok) {
-        setErrorMessage(data.message ?? "Unable to allocate room.");
+      if (!ok) {
+        setErrorMessage(data.message || "Unable to allocate this room.");
         if (Array.isArray(data.alternatives)) {
-          setAlternatives(data.alternatives as NearbyFreeRoom[]);
+          setAlternatives(data.alternatives);
         }
       } else {
-        setResultMessage(data.message ?? "Room scheduled successfully.");
+        setResultMessage(data.message || "Room scheduled successfully.");
         setReason("");
         router.refresh();
       }
@@ -188,7 +194,6 @@ export function RoomAllocationForm({
         </div>
       </div>
 
-      {/* 8-slot daily availability matrix for this room */}
       <div>
         <h3 className="text-sm font-semibold">Hourly schedule on {date} (Asia/Kolkata)</h3>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -227,7 +232,8 @@ export function RoomAllocationForm({
                 </div>
                 {slot.session ? (
                   <p className={`mt-1 ${selected ? "text-white/85" : "text-text-secondary"}`}>
-                    {slot.session.sectionCode} · {slot.session.courseCode} · {slot.session.teacherName}
+                    {slot.session.sectionCode} · {slot.session.courseCode} ·{" "}
+                    {slot.session.teacherName}
                   </p>
                 ) : (
                   <p className={`mt-1 ${selected ? "text-white/80" : "text-text-muted"}`}>
@@ -240,7 +246,6 @@ export function RoomAllocationForm({
         </div>
       </div>
 
-      {/* Mutation Form (Faculty & Ops only) */}
       {!canModifyRooms ? (
         <div className="rounded-panel border border-border-subtle bg-surface-subtle p-4 text-sm text-text-secondary">
           Signed in as <strong>{userRole}</strong>. Students can inspect room availability, while only faculty and coordinators can book or relocate classes.
@@ -284,7 +289,7 @@ export function RoomAllocationForm({
               </label>
               {schedulableSessions.length === 0 ? (
                 <p className="text-sm text-text-secondary">
-                  No upcoming active sessions found for your account. Switch to &ldquo;Schedule extra class&rdquo; to book an ad-hoc session.
+                  No upcoming active sessions found. Switch to &ldquo;Schedule extra class&rdquo; to book an ad-hoc session.
                 </p>
               ) : (
                 <select
@@ -315,7 +320,7 @@ export function RoomAllocationForm({
                 >
                   {sections.map((sec) => (
                     <option key={sec.id} value={sec.id}>
-                      {sec.code} ({sec.studentCount ?? sec.strength} students)
+                      {sec.code} ({sec.studentCount || sec.strength} students)
                     </option>
                   ))}
                 </select>
@@ -355,16 +360,22 @@ export function RoomAllocationForm({
           </div>
 
           {overCapacity && (
-            <div role="alert" className="flex items-start gap-2 rounded-control border border-warning bg-warning-tint p-3 text-xs text-warning">
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-control border border-warning bg-warning-tint p-3 text-xs text-warning"
+            >
               <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>
-                Section size ({activeSeatNeed}) exceeds Room {room.roomNumber} capacity ({room.capacity}). The server will reject over-capacity bookings.
+                Section size ({seatNeed}) exceeds Room {room.roomNumber} capacity ({room.capacity}). The server will reject over-capacity bookings.
               </span>
             </div>
           )}
 
           {errorMessage && (
-            <div role="alert" className="grid gap-3 rounded-control border border-danger bg-danger-tint p-3 text-sm text-danger">
+            <div
+              role="alert"
+              className="grid gap-3 rounded-control border border-danger bg-danger-tint p-3 text-sm text-danger"
+            >
               <p className="font-medium">{errorMessage}</p>
               {alternatives.length > 0 && (
                 <div className="rounded-control border border-border-subtle bg-canvas p-3 text-text-primary">
@@ -373,7 +384,10 @@ export function RoomAllocationForm({
                   </p>
                   <ul className="mt-2 grid gap-2">
                     {alternatives.map((alt) => (
-                      <li key={alt.roomId} className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface-subtle px-3 py-2 text-xs">
+                      <li
+                        key={alt.roomId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface-subtle px-3 py-2 text-xs"
+                      >
                         <span>
                           <strong>{alt.roomNumber}</strong> · Block {alt.buildingCode}, Floor {alt.floor} · {alt.capacity} seats ·{" "}
                           <span className="inline-flex items-center gap-1 text-text-secondary">
@@ -400,7 +414,10 @@ export function RoomAllocationForm({
           )}
 
           {resultMessage && (
-            <div role="status" className="flex items-center gap-2 rounded-control border border-success bg-success-tint p-3 text-sm text-success">
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-control border border-success bg-success-tint p-3 text-sm text-success"
+            >
               <CheckCircle2 size={18} aria-hidden="true" />
               <span>{resultMessage}</span>
             </div>
@@ -416,7 +433,7 @@ export function RoomAllocationForm({
               }
             >
               {pending
-                ? "Checking zero-clash constraints…"
+                ? "Checking zero-clash constraints..."
                 : mode === "move_session"
                 ? `Relocate class to ${room.roomNumber}`
                 : `Book ${room.roomNumber}`}

@@ -9,9 +9,7 @@ import {
 export default async function DashboardLiveRoomsSlot() {
   const actor = await requirePageSession();
   const today = defaultIstDateString();
-  const snap = await getRoomAvailabilitySnapshot(actor.departmentId, {
-    date: today,
-  });
+  const snap = await getRoomAvailabilitySnapshot(actor.departmentId, { date: today });
 
   if (snap.totals.totalRooms === 0) return null;
 

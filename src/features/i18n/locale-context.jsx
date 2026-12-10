@@ -1,17 +1,14 @@
+// src/features/i18n/locale-context.jsx
+// Topic: Unit VI - Global State Management using Context API (CO6)
+// Shares the active language ("en" / "hi") across AppShell and child screens
+// without prop-drilling. For larger enterprise stores with many slices and async
+// middleware, Redux Toolkit or Zustand can be used; Context fits small UI globals cleanly.
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
-export type Locale = "en" | "hi";
-
-const DICTIONARY: Record<Locale, Record<string, string>> = {
+// Global language dictionary shared across AppShell and workspaces using Context API
+const TRANSLATIONS = {
   en: {
     "nav.workspace": "WORKSPACE",
     "nav.dashboard": "Dashboard",
@@ -74,41 +71,37 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
   },
 };
 
-interface LocaleContextValue {
-  locale: Locale;
-  toggleLocale: () => void;
-  t: (key: string, fallback?: string) => string;
-}
+const LocaleContext = createContext(null);
 
-const LocaleContext = createContext<LocaleContextValue | null>(null);
-
-export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocale] = useState<Locale>("en");
+export function LocaleProvider({ children }) {
+  const [locale, setLocale] = useState("en");
 
   const toggleLocale = useCallback(() => {
-    setLocale((prev) => (prev === "en" ? "hi" : "en"));
+    setLocale((current) => (current === "en" ? "hi" : "en"));
   }, []);
 
   const t = useCallback(
-    (key: string, fallback?: string) => DICTIONARY[locale][key] ?? fallback ?? key,
+    (key, fallback) => TRANSLATIONS[locale][key] || fallback || key,
     [locale]
   );
 
-  const value = useMemo<LocaleContextValue>(
+  const value = useMemo(
     () => ({ locale, toggleLocale, t }),
     [locale, toggleLocale, t]
   );
 
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
+  return (
+    <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>
+  );
 }
 
-export function useLocale(): LocaleContextValue {
+export function useLocale() {
   const ctx = useContext(LocaleContext);
   if (!ctx) {
     return {
       locale: "en",
       toggleLocale: () => {},
-      t: (key: string, fallback?: string) => DICTIONARY.en[key] ?? fallback ?? key,
+      t: (key, fallback) => TRANSLATIONS.en[key] || fallback || key,
     };
   }
   return ctx;
